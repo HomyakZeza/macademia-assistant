@@ -1,11 +1,15 @@
 import re
 from typing import Optional
 from openpyxl.utils import get_column_letter
-from .models import Cell, RawStudentInfo, StudentCells, StudentComment, RawLesson, SheetExport, ClassBlock
+from .models import (
+    Cell, RawStudentInfo, StudentCells, StudentComment, RawLesson, SheetExport, ClassBlock
+)
 from .xlsx_reader import SheetMatrix
 
 CLASS_RE = re.compile(r"\b(\d+)\s*класс", re.IGNORECASE)
+QUARTER_RE = re.compile(r"(\d+)\s*четверть", re.IGNORECASE)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
 STUDENT_MARKER = "Урок"
 OGE_MARKER = "ДЗ"
 
@@ -42,25 +46,54 @@ def find_bounds(matrix: SheetMatrix, anchors: list[tuple[int, int]], r: int, c: 
     return right, bottom
 
 
-def find_class_label(matrix: SheetMatrix, r: int, c: int) -> tuple[Optional[str], Optional[str]]:
-    for dr in (1, 2, 3, 4):
+def find_class_label(matrix: SheetMatrix, r: int, c: int, default_title: str) -> tuple[Optional[str], Optional[str]]:
+    for dr in range(1, 11):
         row_idx = r - dr
         if row_idx < 0:
             continue
-
         for dc in (0, -1, 1, -2, 2):
             col_idx = c + dc
             if col_idx < 0 or col_idx >= len(matrix.rows[row_idx]):
                 continue
-
             v = matrix.rows[row_idx][col_idx].value.strip()
             if not v:
                 continue
-
             m = CLASS_RE.search(v)
             if m:
-                return m.group(1), v
+                quarter = _find_quarter_nearby(matrix, row_idx, col_idx)
+                label = v if not quarter else f"{v} ({quarter})"
+                return m.group(1), label
+
+    if default_title:
+        m = CLASS_RE.search(default_title)
+        class_level = m.group(1) if m else None
+
+        quarter = _find_quarter_nearby(matrix, r, c, search_rows=10)
+        label = default_title
+        if quarter:
+            label = f"{default_title} ({quarter})"
+
+        return class_level, label
+
     return None, None
+
+
+def _find_quarter_nearby(matrix: SheetMatrix, start_row: int, start_col: int, search_rows: int = 5) -> Optional[str]:
+    for dr in range(1, search_rows + 1):
+        row_idx = start_row - dr
+        if row_idx < 0:
+            continue
+        for dc in (0, -1, 1, -2, 2):
+            col_idx = start_col + dc
+            if col_idx < 0 or col_idx >= len(matrix.rows[row_idx]):
+                continue
+            v = matrix.rows[row_idx][col_idx].value.strip()
+            if not v:
+                continue
+            m = QUARTER_RE.search(v)
+            if m:
+                return m.group(0).capitalize()  # "2 Четверть"
+    return None
 
 
 def _detect_block_format(types_row: list[Cell], start: int, end: int) -> str:
@@ -92,11 +125,9 @@ def _find_student_starts(types_row: list[Cell], start: int, end: int, fmt: str) 
 def _resolve_student_name(row: list[Cell], idx: int) -> str:
     if idx < len(row) and row[idx].value.strip():
         return row[idx].value.strip()
-
     for j in range(idx - 1, -1, -1):
         if j < len(row) and row[j].value.strip():
             return row[j].value.strip()
-
     return f"student_{idx}"
 
 
@@ -184,18 +215,14 @@ def extract_sheet(matrix: SheetMatrix, subject: str) -> SheetExport:
         return SheetExport(sheet_name=matrix.name, subject=subject)
 
     export = SheetExport(sheet_name=matrix.name, subject=subject)
-    for i, (r, c) in enumerate(sorted(anchors, key=lambda x: (x[0], x[1]))):
+    anchors_sorted = sorted(anchors, key=lambda x: (x[0], x[1]))
+
+    default_title = matrix.rows[0][0].value.strip() if matrix.rows and matrix.rows[0] else ""
+
+    for i, (r, c) in enumerate(anchors_sorted):
         right, bottom = find_bounds(matrix, anchors, r, c)
 
-        if i == 0:
-            a1_val = matrix.rows[0][0].value.strip() if matrix.rows else ""
-            m = CLASS_RE.search(a1_val)
-            if m:
-                class_level, class_label = m.group(1), a1_val
-            else:
-                class_level, class_label = find_class_label(matrix, r, c)
-        else:
-            class_level, class_label = find_class_label(matrix, r, c)
+        class_level, class_label = find_class_label(matrix, r, c, default_title)
 
         students_info, lessons = _parse_block(matrix, r, c, right, bottom)
 
