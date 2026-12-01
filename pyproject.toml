@@ -1,29 +1,14 @@
 [project]
 name = "macademia-assistant"
 version = "0.1.0"
-description = "Ассистент для родителей: ETL и ядро диалога"
+description = "Monorepo for Macademia Assistant"
 requires-python = ">=3.11"
-dependencies = [
-    "google-api-python-client>=2.100",
-    "google-auth>=2.20",
-    "google-auth-httplib2>=0.1",
-    "python-dotenv>=1.0",
-    "openpyxl>=3.1",
-    "psycopg[binary]>=3.1",
-    "mcp>=1.28,<2",
-    "RestrictedPython>=7.0",
-    "openai>=1.0",
-    "rich>=13.0",
-]
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=7.0",
-]
+[tool.uv.workspace]
+members = ["packages/*"]
 
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
-
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.uv.sources]
+scores-snapshot = { workspace = true }
+scores-import = { workspace = true }
+scores-dialog = { workspace = true }
+scores-console = { workspace = true }

@@ -1,24 +1,36 @@
-.env
-data/service-account.json
 
-*.egg-info/
+local/
+certs/
+*.db
+*.db-wal
+*.db-shm
+manifest.json
+.env
+
+
+deploy/import/wheels/
+deploy/import/.env
+*.whl
 build/
 dist/
+*.egg-info/
 
-__pycache__/
-*.pyc
-*.pyo
 
-.venv/
-venv/
+packages/__init__.py
+packages/scores_snapshot/src/__init__.py
+
 
 .idea/
 .vscode/
+__pycache__/
+*.py[cod]
 
-.pytest_cache/
-.coverage
-htmlcov/
 
-data/output/
-
+data/
 scripts/
+local/
+
+
+deploy/import/wheels/
+deploy/import/.env
+*.whl

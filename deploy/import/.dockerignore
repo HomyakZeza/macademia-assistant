@@ -1,0 +1,8 @@
+*.pyc
+__pycache__/
+.env
+secrets/
+output/
+*.db
+*.json
+.venv/
