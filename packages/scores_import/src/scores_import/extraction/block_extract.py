@@ -8,7 +8,8 @@ from .xlsx_reader import SheetMatrix
 
 CLASS_RE = re.compile(r"\b(\d+)\s*класс", re.IGNORECASE)
 QUARTER_RE = re.compile(r"(\d+)\s*четверть", re.IGNORECASE)
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_DOT_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
 
 STUDENT_MARKER = "Урок"
 OGE_MARKER = "ДЗ"
@@ -21,6 +22,17 @@ def _col_letter(idx: int) -> str:
         idx, rem = divmod(idx - 1, 26)
         result = chr(65 + rem) + result
     return result
+
+
+def _normalize_date(val: str) -> Optional[str]:
+    val = val.strip()
+    if DATE_ISO_RE.match(val):
+        return val
+    m = DATE_DOT_RE.match(val)
+    if m:
+        d, mo, y = m.groups()
+        return f"{y}-{int(mo):02d}-{int(d):02d}"
+    return None
 
 
 def find_anchors(matrix: SheetMatrix) -> list[tuple[int, int]]:
@@ -46,53 +58,33 @@ def find_bounds(matrix: SheetMatrix, anchors: list[tuple[int, int]], r: int, c: 
     return right, bottom
 
 
-def find_class_label(matrix: SheetMatrix, r: int, c: int, default_title: str) -> tuple[Optional[str], Optional[str]]:
-    for dr in range(1, 11):
-        row_idx = r - dr
-        if row_idx < 0:
-            continue
-        for dc in (0, -1, 1, -2, 2):
+def _scan_native_class(matrix: SheetMatrix, r: int, c: int) -> tuple[Optional[str], Optional[str], int]:
+    for row_idx in range(r - 1, -1, -1):
+        row = matrix.rows[row_idx]
+        for dc in (0, -1, 1, -2, 2, -3, 3):
             col_idx = c + dc
-            if col_idx < 0 or col_idx >= len(matrix.rows[row_idx]):
-                continue
-            v = matrix.rows[row_idx][col_idx].value.strip()
-            if not v:
-                continue
-            m = CLASS_RE.search(v)
-            if m:
-                quarter = _find_quarter_nearby(matrix, row_idx, col_idx)
-                label = v if not quarter else f"{v} ({quarter})"
-                return m.group(1), label
-
-    if default_title:
-        m = CLASS_RE.search(default_title)
-        class_level = m.group(1) if m else None
-
-        quarter = _find_quarter_nearby(matrix, r, c, search_rows=10)
-        label = default_title
-        if quarter:
-            label = f"{default_title} ({quarter})"
-
-        return class_level, label
-
-    return None, None
+            if 0 <= col_idx < len(row):
+                v = row[col_idx].value.strip()
+                if not v:
+                    continue
+                m = CLASS_RE.search(v)
+                if m:
+                    return m.group(1), v, row_idx
+    return None, None, 0
 
 
-def _find_quarter_nearby(matrix: SheetMatrix, start_row: int, start_col: int, search_rows: int = 5) -> Optional[str]:
-    for dr in range(1, search_rows + 1):
-        row_idx = start_row - dr
-        if row_idx < 0:
-            continue
-        for dc in (0, -1, 1, -2, 2):
+def _find_quarter_nearby(matrix: SheetMatrix, start_row: int, start_col: int, end_row: int) -> Optional[str]:
+    for row_idx in range(start_row - 1, end_row - 1, -1):
+        row = matrix.rows[row_idx]
+        for dc in (0, -1, 1, -2, 2, -3, 3):
             col_idx = start_col + dc
-            if col_idx < 0 or col_idx >= len(matrix.rows[row_idx]):
-                continue
-            v = matrix.rows[row_idx][col_idx].value.strip()
-            if not v:
-                continue
-            m = QUARTER_RE.search(v)
-            if m:
-                return m.group(0).capitalize()  # "2 Четверть"
+            if 0 <= col_idx < len(row):
+                v = row[col_idx].value.strip()
+                if not v:
+                    continue
+                m = QUARTER_RE.search(v)
+                if m:
+                    return m.group(0).capitalize()
     return None
 
 
@@ -169,8 +161,10 @@ def _parse_block(matrix: SheetMatrix, r: int, c: int, right: int, bottom: int) -
 
     for r_idx in range(r + 2, bottom + 1):
         row = matrix.rows[r_idx]
-        date_value = row[c].value.strip() if c < len(row) else ""
-        if not DATE_RE.match(date_value):
+        raw_date = row[c].value.strip() if c < len(row) else ""
+        date_value = _normalize_date(raw_date)
+
+        if not date_value:
             continue
 
         date_counters[date_value] = date_counters.get(date_value, 0) + 1
@@ -222,7 +216,23 @@ def extract_sheet(matrix: SheetMatrix, subject: str) -> SheetExport:
     for i, (r, c) in enumerate(anchors_sorted):
         right, bottom = find_bounds(matrix, anchors, r, c)
 
-        class_level, class_label = find_class_label(matrix, r, c, default_title)
+        native_level, native_title, class_row = _scan_native_class(matrix, r, c)
+
+        if native_level:
+            class_level = native_level
+            raw_class_title = native_title
+            default_title = raw_class_title
+        else:
+            m = CLASS_RE.search(default_title)
+            class_level = m.group(1) if m else None
+            raw_class_title = default_title
+            class_row = 0
+
+        quarter = _find_quarter_nearby(matrix, r, c, class_row)
+
+        class_label = raw_class_title
+        if quarter and quarter.lower() not in raw_class_title.lower():
+            class_label = f"{raw_class_title} ({quarter})"
 
         students_info, lessons = _parse_block(matrix, r, c, right, bottom)
 
